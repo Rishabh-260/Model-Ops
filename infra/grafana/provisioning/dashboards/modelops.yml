@@ -1,0 +1,7 @@
+apiVersion: 1
+
+providers:
+  - name: Model Ops
+    type: file
+    options:
+      path: /var/lib/modelops/dashboards

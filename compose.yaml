@@ -1,0 +1,147 @@
+x-runtime: &runtime
+  image: ${MODELOPS_IMAGE:-modelops:local}
+  build: .
+  init: true
+  restart: unless-stopped
+
+x-app-env: &app-env
+  MODELOPS_DATABASE_URL: postgresql://modelops:${MODELOPS_DB_PASSWORD:-modelops}@postgres:5432/modelops
+  MLFLOW_TRACKING_URI: http://mlflow:5000
+  PREFECT_API_URL: http://prefect:4200/api
+  PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+  MODELOPS_API_URL: http://api:8000
+  MODELOPS_LABELS_TOKEN: ${MODELOPS_LABELS_TOKEN:-model-ops-local-demo}
+  MODELOPS_OPTUNA_TRIALS: ${MODELOPS_OPTUNA_TRIALS:-12}
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: modelops
+      POSTGRES_USER: modelops
+      POSTGRES_PASSWORD: ${MODELOPS_DB_PASSWORD:-modelops}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "modelops", "-d", "modelops"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres:/docker-entrypoint-initdb.d:ro
+
+  mlflow:
+    <<: *runtime
+    environment:
+      MLFLOW_SERVER_ALLOWED_HOSTS: localhost,localhost:*,127.0.0.1,127.0.0.1:*,mlflow:5000
+    command:
+      - mlflow
+      - server
+      - --host
+      - 0.0.0.0
+      - --workers
+      - "1"
+      - --backend-store-uri
+      - postgresql+psycopg://modelops:${MODELOPS_DB_PASSWORD:-modelops}@postgres:5432/mlflow
+      - --serve-artifacts
+      - --artifacts-destination
+      - /mlartifacts
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:-5000}:5000"
+    volumes:
+      - mlflow-artifacts:/mlartifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  prefect:
+    <<: *runtime
+    environment:
+      PREFECT_SERVER_DATABASE_CONNECTION_URL: postgresql+asyncpg://modelops:${MODELOPS_DB_PASSWORD:-modelops}@postgres:5432/prefect
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+      PREFECT_SERVER_UI_API_URL: http://127.0.0.1:${PREFECT_PORT:-4200}/api
+      PREFECT_SERVER_UI_STATIC_DIRECTORY: /home/modelops/.prefect/ui
+    command: ["prefect", "server", "start", "--host", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:${PREFECT_PORT:-4200}:4200"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4200/api/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  api:
+    <<: *runtime
+    environment:
+      <<: *app-env
+      MLFLOW_ALLOW_MODEL_CODE_EXECUTION: "true"
+    ports:
+      - "127.0.0.1:${MODELOPS_API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  runner:
+    <<: *runtime
+    environment:
+      <<: *app-env
+      MLFLOW_ALLOW_MODEL_CODE_EXECUTION: "true"
+    command: ["python", "-m", "model_ops", "worker"]
+    volumes:
+      - prefect-results:/home/modelops/.prefect
+    depends_on:
+      prefect:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "model_ops.worker_health"]
+      interval: 10s
+      timeout: 8s
+      retries: 20
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:12.3.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-modelops}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/modelops/dashboards:ro
+
+volumes:
+  postgres-data:
+  mlflow-artifacts:
+  prefect-results:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,78 @@
+{
+  "uid": "modelops",
+  "title": "Model Ops",
+  "tags": ["mlops", "churn"],
+  "schemaVersion": 39,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Inference requests",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "modelops-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
+      "targets": [{ "refId": "A", "expr": "sum(rate(modelops_inference_requests_total[5m]))" }]
+    },
+    {
+      "id": 2,
+      "title": "Inference errors",
+      "type": "timeseries",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "modelops-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
+      "targets": [{ "refId": "A", "expr": "sum by (status) (rate(modelops_inference_requests_total{status=~\"[45]..\"}[5m])) or vector(0)", "legendFormat": "{{status}}" }]
+    },
+    {
+      "id": 3,
+      "title": "Inference latency",
+      "type": "timeseries",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "modelops-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(modelops_inference_duration_seconds_bucket[5m])))", "legendFormat": "p95" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Active model version",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 8, "w": 6, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "modelops-prometheus" },
+      "fieldConfig": { "defaults": { "decimals": 0 } },
+      "targets": [{ "refId": "A", "expr": "modelops_model_version", "instant": true }]
+    },
+    {
+      "id": 5,
+      "title": "Features with drift",
+      "type": "timeseries",
+      "gridPos": { "x": 6, "y": 8, "w": 6, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "modelops-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [{ "refId": "A", "expr": "modelops_drift_share", "legendFormat": "Drift share" }]
+    },
+    {
+      "id": 6,
+      "title": "Label coverage",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 8, "w": 6, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "modelops-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [{ "refId": "A", "expr": "modelops_label_coverage" }]
+    },
+    {
+      "id": 7,
+      "title": "Live average precision",
+      "type": "timeseries",
+      "gridPos": { "x": 18, "y": 8, "w": 6, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "modelops-prometheus" },
+      "fieldConfig": { "defaults": { "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "modelops_live_average_precision", "legendFormat": "Active" },
+        { "refId": "B", "expr": "modelops_previous_average_precision", "legendFormat": "Previous" }
+      ]
+    }
+  ]
+}
